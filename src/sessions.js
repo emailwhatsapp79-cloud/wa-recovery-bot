@@ -488,6 +488,12 @@ class Session {
     const m = msg.message;
     const isStatus = chatId === 'status@broadcast';
 
+    // statuses powered down: if both status toggles are off, ignore them completely (no caching, no flood)
+    if (isStatus) {
+      const sc = ud.effective(this.uid, 'status@broadcast');
+      if (!sc.statusDeleted && !sc.statusEdited) return;
+    }
+
     // 1) your own commands (.vv, .vvc, .ping, .help, .ad ...) — only fresh ones, never old history
     if (msg.key.fromMe && Date.now() - tsMs(msg) < 3 * 60e3) {
       const text = (m.conversation || m.extendedTextMessage?.text || '').trim();
@@ -588,6 +594,10 @@ class Session {
   async onUpdate({ key, update }) {
     this.learnFromKey(key);
     if (!key?.id) return;
+    if (key.remoteJid === 'status@broadcast') {
+      const sc = ud.effective(this.uid, 'status@broadcast');
+      if (!sc.statusDeleted && !sc.statusEdited) return;
+    }
     // debug: what does an update actually look like?
     if (!key.fromMe && (update?.message !== undefined || update?.messageStubType)) {
       const m = update?.message;
