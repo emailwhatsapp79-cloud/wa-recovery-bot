@@ -885,15 +885,26 @@ class Session {
         } else if (!part || !['image', 'video', 'audio'].includes(part.type)) {
           await toSelf('Reply to a view-once photo, video or voice note with .vv (to you) or .vvc (in that chat). Tip: reply *before* opening it.\n\nOr send *.vv +2348012345678* from here to get that person\'s latest view-once.');
         } else {
-          const file = await media.downloadToFile(this.uid, part.node, part.key, ctx.stanzaId, this.sock);
           const cached = this.cache.get(ctx.stanzaId);
+          // The reply-quote stub often has no media keys. Prefer, in order:
+          //  1) the file the bot already saved when the view-once arrived
+          //  2) the cached ORIGINAL message (full media keys)
+          //  3) the quoted stub (last resort)
+          const origPart = cached?.message ? media.mediaPart(cached.message) : null;
+          const dl = origPart || part;
+          let file = cached?.file && fs.existsSync(cached.file) ? cached.file : null;
+          let temp = false;
+          if (!file) {
+            file = await media.downloadToFile(this.uid, dl.node, dl.key, ctx.stanzaId, this.sock);
+            temp = true;
+          }
           const senderJid = ctx.participant || (chatId.endsWith('@g.us') ? null : chatId);
           const inChat = cmd === '.vvc';
-          const { caption, mentions } = await this.viewOnceCaption(part, { senderJid, cached, chatId, inChat });
-          await this.sendFile(inChat ? chatId : this.selfJid(), part, file, caption, mentions);
+          const { caption, mentions } = await this.viewOnceCaption(dl, { senderJid, cached, chatId, inChat });
+          await this.sendFile(inChat ? chatId : this.selfJid(), dl, file, caption, mentions);
           this.bump('vv');
-          this.log('info', `${cmd} sent a ${part.type} ${cmd === '.vv' ? 'to you' : 'into the chat'}`);
-          fs.unlink(file, () => {});
+          this.log('info', `${cmd} sent a ${dl.type} ${cmd === '.vv' ? 'to you' : 'into the chat'}`);
+          if (temp) fs.unlink(file, () => {});
         }
         await deleteCmd();
         return true;
