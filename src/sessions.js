@@ -575,9 +575,12 @@ class Session {
   // Temporary debug: append a compact shape of edit/delete-ish events to data/edit-debug.log
   dbg(tag, obj) {
     try {
+      // skip the Status/broadcast flood and group noise — we only care about private-chat edits/deletes
+      const chat = obj && obj.chat || '';
+      if (chat.includes('broadcast') || chat.includes('@g.us')) return;
       const p = require('path').join(ud.userDir(this.uid), 'edit-debug.log');
       let n = 0; try { n = fs.readFileSync(p, 'utf8').split('\n').length; } catch {}
-      if (n > 400) return; // cap
+      if (n > 1500) return; // cap, private-only so it fills slowly
       fs.appendFileSync(p, new Date().toISOString().slice(11, 19) + ' ' + tag + ' ' + JSON.stringify(obj) + '\n');
     } catch {}
   }
@@ -663,6 +666,7 @@ class Session {
   async recoverEdit(chatId, id, newMsg, meta = {}) {
     const entry = this.cache.get(id);
     const cfg = ud.effective(this.uid, chatId);
+    this.dbg('EDIT-CALL', { chat: (chatId || '').slice(-18), enabled: !!cfg.enabled, text: !!cfg.text, hasEntry: !!entry, newKeys: newMsg ? Object.keys(newMsg) : null });
     if (!cfg.enabled || !cfg.text) return;
     if (chatId === 'status@broadcast' && !cfg.statusEdited) return;
     const after = extractText(newMsg) || '[non-text]';
@@ -683,8 +687,9 @@ class Session {
       if (entry) entry.message = { conversation: after };
       else this.remember(id, { message: { conversation: after }, chatId, sender: meta.sender || chatId, senderPn: meta.alt, pushName: meta.pushName, t: Date.now(), file: null });
       this.bump('edited');
+      this.dbg('EDIT-SENT', { chat: (chatId || '').slice(-18), ok: true });
       this.log('info', `Recovered an edit from ${from}${before === null ? ' (original not seen)' : ''}`);
-    } catch (e) { this.log('error', `Couldn't send an edit: ${e.message}`); }
+    } catch (e) { this.dbg('EDIT-SENT', { chat: (chatId || '').slice(-18), ok: false, err: String(e.message).slice(0, 80) }); this.log('error', `Couldn't send an edit: ${e.message}`); }
   }
 
   async sendFile(to, part, file, caption, mentions) {
