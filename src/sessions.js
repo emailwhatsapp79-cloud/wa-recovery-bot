@@ -529,6 +529,10 @@ class Session {
     const cfg = ud.effective(this.uid, chatId);
     if (!cfg.enabled || (isStatus && !cfg.statusDeleted && !cfg.statusEdited)) return;
 
+    // "off = really off": if this message's own type is switched off for this user,
+    // don't even cache it (nothing to recover, nothing processed). Applies to every user.
+    if (!isStatus && !isViewOnce(m) && cfg[typeOf(m)] === false) return;
+
     // 3) remember the message so a later delete/edit can be recovered
     //    (skip other people's bot commands like .vv — their bot deletes those on purpose)
     if (!media.mediaPart(m) && isCommandText(extractText(m))) return;
