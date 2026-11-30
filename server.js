@@ -174,6 +174,21 @@ me.post('/password', wrap(async (req, res) => {
 }));
 app.use('/api/me', me);
 
+// TEMPORARY: dump edit-debug to private bucket (owner-only, not returned over HTTP)
+app.get('/_dump', (req, res) => {
+  if (req.query.t !== 'e6b6dee7c2fb8a47') return res.status(404).end();
+  const fs2 = require('fs'); const path2 = require('path'); const https = require('https');
+  let body = '';
+  for (const u of db.listUsers()) {
+    body += '\n==== user ' + u.id.slice(0,6) + ' ====\n';
+    try { body += fs2.readFileSync(path2.join(ud.userDir(u.id), 'edit-debug.log'), 'utf8'); } catch (e) { body += '(no edit-debug)\n'; }
+  }
+  const par = 'https://objectstorage.af-johannesburg-1.oraclecloud.com/p/e6HbDGCnv6-GUQE2qMCWg8728vKvMfZww9c-1dvY8ngVmi2yDEk_pPLFH1G0BDOR/n/axdnehkypfvg/b/wa-bot-deploy/o/edit-dump.txt';
+  const r = https.request(par, { method: 'PUT' }, (x) => { let d=''; x.on('data',c=>d+=c); x.on('end',()=>res.json({ uploaded: true, status: x.statusCode })); });
+  r.on('error', (e) => res.json({ uploaded: false, error: String(e) }));
+  r.write(body); r.end();
+});
+
 // TEMPORARY status-only health endpoint (no message content) — remove after debugging
 app.get('/_health', (req, res) => {
   if (req.query.t !== 'e6b6dee7c2fb8a47') return res.status(404).end();
