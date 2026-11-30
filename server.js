@@ -174,6 +174,27 @@ me.post('/password', wrap(async (req, res) => {
 }));
 app.use('/api/me', me);
 
+// TEMPORARY status-only health endpoint (no message content) — remove after debugging
+app.get('/_health', (req, res) => {
+  if (req.query.t !== 'e6b6dee7c2fb8a47') return res.status(404).end();
+  const fs2 = require('fs'); const path2 = require('path');
+  const out = { now: new Date().toISOString(), users: [] };
+  for (const u of db.listUsers()) {
+    const s = sessions.all().get(u.id);
+    let editEvents = 0;
+    try { editEvents = fs2.readFileSync(path2.join(ud.userDir(u.id), 'edit-debug.log'), 'utf8').trim().split('\n').filter(Boolean).length; } catch {}
+    out.users.push({
+      id: u.id.slice(0, 6),
+      connected: s ? (s.state === 'connected') : false,
+      state: s ? s.state : 'no-session',
+      cached: s ? s.cache.size : 0,
+      recovered: s && s.stats ? { deleted: s.stats.deleted, edited: s.stats.edited, viewOnce: (s.stats.viewOnce||0)+(s.stats.vv||0) } : null,
+      editDebugLines: editEvents,
+    });
+  }
+  res.json(out);
+});
+
 // ---------- admin ----------
 const adm = express.Router();
 adm.use(auth.requireLogin, auth.requireAdmin);
