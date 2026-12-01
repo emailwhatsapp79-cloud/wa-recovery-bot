@@ -8,25 +8,74 @@ const crypto = require('crypto');
 const { DATA_DIR } = require('./config');
 
 const FILE = path.join(DATA_DIR, 'db.json');
+const BAK = FILE + '.bak';
 let data = { users: [], invites: [] };
 
+// Read + parse a db file. Returns the parsed object, or null if the file is
+// missing, empty (0 bytes — the tell-tale sign of an unclean-reboot truncation)
+// or unparseable.
+function tryRead(file) {
+  try {
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    if (!raw.trim()) return null;            // empty/whitespace => treat as corrupt
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj !== 'object') return null;
+    return obj;
+  } catch { return null; }
+}
+
 function load() {
-  if (fs.existsSync(FILE)) {
-    try { data = JSON.parse(fs.readFileSync(FILE, 'utf8')); }
-    catch (e) {
-      // keep the broken file for inspection, start fresh rather than crash
-      fs.copyFileSync(FILE, FILE + '.corrupt-' + Date.now());
-      console.error('[db] db.json unreadable, saved a copy and started empty:', e.message);
+  let loaded = tryRead(FILE);
+  if (!loaded) {
+    // db.json is missing/empty/corrupt. Before starting empty, fall back to the
+    // last known-good snapshot (written after every successful load/save).
+    const fromBak = tryRead(BAK);
+    if (fs.existsSync(FILE)) {
+      try { fs.copyFileSync(FILE, FILE + '.corrupt-' + Date.now()); } catch {}
+    }
+    if (fromBak) {
+      loaded = fromBak;
+      console.error('[db] db.json was empty/corrupt; recovered from db.json.bak (' +
+        (fromBak.users ? fromBak.users.length : 0) + ' users).');
+    } else {
+      console.error('[db] db.json unreadable and no usable backup; started empty.');
     }
   }
+  if (loaded) data = loaded;
   data.users ||= [];
   data.invites ||= [];
   data.requests ||= [];
+  // Refresh the known-good snapshot whenever we have real data to protect.
+  if (data.users.length) { try { writeFileAtomic(BAK); } catch {} }
 }
+
+// Atomic + durable write: write a temp file, fsync its contents to disk, rename
+// it into place, then fsync the directory so the rename itself is durable.
+// Without the fsyncs an unclean reboot can leave a zero-length file (the rename's
+// metadata reaches disk but the data blocks do not) — which is how db.json got
+// wiped on a reboot before.
+function writeFileAtomic(target) {
+  const tmp = target + '.tmp';
+  const body = JSON.stringify(data, null, 2);
+  const fd = fs.openSync(tmp, 'w', 0o600);
+  try {
+    fs.writeSync(fd, body);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  fs.renameSync(tmp, target);
+  try {
+    const dfd = fs.openSync(path.dirname(target), 'r');
+    try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); }
+  } catch {}
+}
+
 function save() {
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, FILE);
+  writeFileAtomic(FILE);
+  // Keep a durable second copy so a future truncation is always recoverable.
+  if (data.users && data.users.length) { try { writeFileAtomic(BAK); } catch {} }
 }
 load();
 
